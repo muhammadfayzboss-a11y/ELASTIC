@@ -6,13 +6,52 @@ import { windowFor, localDate } from '../lib/schedule.mjs';
 import { messages } from '../public/i18n.js';
 import { clientAddress } from '../lib/security.mjs';
 
-async function ready(t) {
-  const f = await fixture(t), id = await f.group();
+async function ready(t, options) {
+  const f = await fixture(t, options), id = await f.group();
   const alice = await f.student(id, 'alice'), detail = await alice.ok(`/groups/${id}`);
   const assignment = await alice.ok(`/groups/${id}/assign`, 'POST', {productId:detail.products[0].id});
   await f.admin.ok(`/groups/${id}/schedule`, 'POST', {mode:'manual',open:true});
   return {...f,id,alice,assignment,products:detail.products, payload:f.price(assignment.id)};
 }
+
+test("price evidence is required, bound to the submission, consumed once and private", async t => {
+  const f = await ready(t, { evidence: true });
+  const base = `/groups/${f.id}`;
+  const payload = { ...f.payload, storeKey: "korzinka" };
+  const post = body => f.alice.request(`${base}/submissions`, "POST", body);
+  assert.equal((await post(payload)).error, "CAPTURE_REQUIRED");
+  assert.equal(f.app.db.prepare("SELECT COUNT(*) AS n FROM price_revisions").get().n, 0);
+  const { token } = await f.alice.ok(`${base}/capture`, "POST", payload);
+  const bytes = Buffer.from([255, 216, 255, 224, 255, 217]);
+  const evidence = { mime: "image/jpeg", data: bytes.toString("base64") };
+  const captured = { ...payload, captureToken: token, evidence };
+  assert.equal((await post({ ...captured, korzinka: 1 })).error, "CAPTURE_REQUIRED");
+  assert.equal((await post({ ...captured, evidence: { ...evidence, data: "YWJj" } })).error, "CAPTURE_INVALID");
+  assert.equal((await post(captured)).status, 201);
+  assert.equal((await post(captured)).error, "CAPTURE_REQUIRED");
+  const { revision_id } = f.app.db.prepare("SELECT revision_id FROM price_evidence").get();
+  assert.equal((await f.alice.request(`${base}/evidence`)).status, 403);
+  const list = await f.admin.ok(`${base}/evidence`);
+  assert.equal(list.rows.length, 1);
+  assert.equal(list.rows[0].username, "alice");
+  assert.equal(list.rows[0].id, revision_id);
+  assert.equal(list.rows[0].price, Math.round(payload.korzinka * 100));
+  assert.equal(list.rows[0].requested_at, new Date(payload.location.timestamp).toISOString());
+  assert.equal(list.rows[0].repeated, 0);
+  const url = `${f.origin}/api${base}/evidence/${revision_id}`;
+  const forbidden = await fetch(url, { headers: { Cookie: f.alice.cookie } });
+  assert.equal(forbidden.status, 403);
+  const response = await fetch(url, { headers: { Cookie: f.admin.cookie } });
+  assert.equal(response.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+  const partial = await fetch(url, { headers: { Cookie: f.admin.cookie, Range: "bytes=0-1" } });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get("content-range"), `bytes 0-1/${bytes.length}`);
+  assert.deepEqual(Buffer.from(await partial.arrayBuffer()), bytes.subarray(0, 2));
+  const second = await f.alice.ok(`${base}/capture`, "POST", payload);
+  assert.equal((await post({ ...captured, captureToken: second.token })).status, 201);
+  assert.deepEqual((await f.admin.ok(`${base}/evidence`)).rows.map(row => row.repeated), [1, 0]);
+});
 
 test('audit: approved product change must require prices for the new assignment', async t => {
   const f=await ready(t);

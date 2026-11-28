@@ -377,3 +377,26 @@ d("appleLocationHelp", "Apple’ning ruxsatlarni tiklash yo‘riqnomasi", "Apple
 d("webAppInstallHint", "iPhone’da bosh ekranga qo‘shishdan oldin shu tugma orqali lokatsiyani tekshirish tavsiya etiladi. So‘ng Share → Add to Home Screen’da «Open as Web App»ni yoqilgan holda qoldiring.", "On iPhone, check location with this button before adding the app to your Home Screen. Then use Share → Add to Home Screen and keep Open as Web App enabled.", "На iPhone проверьте геопозицию этой кнопкой перед добавлением на домашний экран. Затем Share → Add to Home Screen, оставив Open as Web App включённым.");
 d("locationPermissionReceived", "Lokatsiya ruxsati berilgan · aniqlik ±{n} m.", "Location access allowed · accuracy ±{n} m.", "Доступ к геопозиции разрешён · точность ±{n} м.");
 d("gpsPermissionReady", "GPS tekshiruvi o‘tdi. Narx kiritishda do‘konning 100 m hududi alohida tekshiriladi.", "GPS check passed. The shop’s 100 m zone is checked separately when entering a price.", "Проверка GPS пройдена. Радиус магазина 100 м проверяется отдельно при вводе цены.");
+d("cameraEvidence", "Kamera orqali tasdiqlash", "Camera verification", "Подтверждение камерой");
+d("cameraEvidenceHint", "Mahsulot va narx yorlig‘ini kadrga oling. Olingan rasm yoki video narx bilan birga saqlanadi.", "Frame the product and price label. The capture is saved with the price.", "Покажите товар и ценник в кадре. Запись сохранится вместе с ценой.");
+d("cameraLoading", "Kamera ruxsati kutilmoqda…", "Waiting for camera permission…", "Ожидаем разрешение на доступ к камере…");
+d("cameraPhoto", "Rasmga olish", "Take photo", "Сделать фото");
+d("cameraVideo", "5 soniyali video", "Record 5-second video", "Записать видео (5 с)");
+d("cameraRecording", "Video yozilmoqda…", "Recording video…", "Идёт запись видео…");
+d("CAMERA_FAILED", "Kamerani ishlatib bo‘lmadi. Ruxsatni tekshirib, qayta urinib ko‘ring.", "Camera capture failed. Check permission and try again.", "Не удалось использовать камеру. Проверьте разрешение и повторите попытку.");
+d("CAPTURE_REQUIRED", "Kamera tekshiruvi talab qilinadi. Narxni qayta yuboring.", "Camera verification is required. Submit the price again.", "Требуется подтверждение камерой. Отправьте цену снова.");
+d("CAPTURE_INVALID", "Kamera yozuvi yaroqsiz. Qayta urinib ko‘ring.", "Invalid camera capture. Try again.", "Недопустимая запись с камеры. Повторите попытку.");
+d("cameraView", "Kamera dalilini ko‘rish", "View camera evidence", "Посмотреть запись с камеры");
+d("evidence", "Kamera dalillari", "Camera evidence", "Записи с камеры");
+d("captureRequestedAt", "Kamera so‘rovi", "Camera requested", "Запрос камеры");
+d("evidenceReceivedAt", "Qabul qilingan", "Received", "Получено");
+d("repeatedEvidence", "Bir xil fayl oldin yuborilgan", "Exact file submitted before", "Такой же файл уже отправляли");
+d("evidenceEmpty", "Hali rasm yoki video yuborilmagan", "No photos or videos yet", "Пока нет фотографий и видео");
+d("evidencePrevious", "Oldingi sahifa", "Previous page", "Предыдущая страница");
+d("evidenceNext", "Keyingi sahifa", "Next page", "Следующая страница");
+d("REQUEST_TOO_LARGE", "Fayl hajmi chegaradan oshdi. Qayta urinib ko‘ring.", "The file is too large. Try again.", "Файл слишком большой. Повторите попытку.");
+
+d("checkGpsThirty", "GPSni tekshirish (30 soniya)", "Check GPS (30 seconds)", "Проверить GPS (30 секунд)");
+d("gpsThirtyFailed", "30 soniyada radius ichida yaroqli koordinata siljishi tasdiqlanmadi.", "No valid movement inside the radius was confirmed in 30 seconds.", "За 30 секунд изменение координат в радиусе не подтверждено.");
+d("telegramContact", "Telegram orqali bog‘lanish", "Contact on Telegram", "Связаться в Telegram");
+d("gpsTimeLeft", "GPS tekshiruvi: {n} soniya qoldi", "GPS check: {n} seconds left", "Проверка GPS: осталось {n} с");

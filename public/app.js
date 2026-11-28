@@ -101,16 +101,91 @@ function toast(message, bad = false) {
   target.textContent = message; target.className = `show${bad ? " bad" : ""}`;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { target.className = ""; }, 5000);
 }
+let cameraRequest;
 function showDialog(title, content, wide = false) {
+  cameraRequest?.abort();
   locationRequest?.abort(); locationRequest = null; activeMap?.destroy(); activeMap = null;
   dialog.className = wide ? "wide" : "";
   dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">${title}</h2><button type="button" class="icon-btn" data-action="close-dialog" aria-label="${t("close")}">${icon("close")}</button></div>${content}`;
   if (!dialog.open) dialog.showModal();
 }
-function closeDialog() { locationRequest?.abort(); locationRequest = null; activeMap?.destroy(); activeMap = null; if (dialog.open) dialog.close(); state.confirm = null; }
+function closeDialog() { cameraRequest?.abort(); locationRequest?.abort(); locationRequest = null; activeMap?.destroy(); activeMap = null; if (dialog.open) dialog.close(); state.confirm = null; }
+function capturePriceEvidence(signal) {
+  const preview = dialog.querySelector("[data-camera-preview]");
+  const status = dialog.querySelector("[data-camera-status]");
+  const photo = dialog.querySelector("[data-camera-photo]");
+  const video = dialog.querySelector("[data-camera-video]");
+  return new Promise((resolve, reject) => {
+    let stream, recorder, timer;
+    const stop = () => {
+      clearTimeout(timer);
+      if (recorder?.state === "recording") recorder.stop();
+      stream?.getTracks().forEach(track => track.stop());
+      preview.srcObject = null;
+    };
+    const abort = () => { stop(); reject(new DOMException("Camera closed", "AbortError")); };
+    signal.addEventListener("abort", abort, { once: true });
+    const finish = blob => {
+      if (signal.aborted) return;
+      signal.removeEventListener("abort", abort);
+      stop();
+      if (!blob?.size) reject(new Error(t("CAMERA_FAILED")));
+      else if (blob.size > 700000) reject(new Error(t("REQUEST_TOO_LARGE")));
+      else resolve(blob);
+    };
+    const start = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera unavailable");
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 } }
+      });
+      if (signal.aborted) { stop(); return; }
+      preview.srcObject = stream;
+      await preview.play();
+      if (signal.aborted) return;
+      status.textContent = "";
+      photo.disabled = false;
+      video.disabled = !window.MediaRecorder;
+      photo.onclick = () => {
+        photo.disabled = video.disabled = true;
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(1, 1280 / Math.max(preview.videoWidth, preview.videoHeight));
+        canvas.width = Math.round(preview.videoWidth * scale);
+        canvas.height = Math.round(preview.videoHeight * scale);
+        canvas.getContext("2d").drawImage(preview, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(finish, "image/jpeg", 0.82);
+      };
+      video.onclick = () => {
+        photo.disabled = video.disabled = true;
+        const chunks = [];
+        try {
+          const mimeType = ["video/webm;codecs=vp8", "video/mp4", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
+          recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 650000 });
+          recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+          recorder.onerror = () => finish(null);
+          recorder.onstop = () => finish(new Blob(chunks, { type: recorder.mimeType.split(";")[0] }));
+          recorder.start();
+          status.textContent = t("cameraRecording");
+          timer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 5000);
+        } catch { finish(null); }
+      };
+    };
+    start().catch(() => finish(null));
+  });
+}
+function evidenceData(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = () => reject(new Error(t("CAMERA_FAILED")));
+    reader.readAsDataURL(blob);
+  });
+}
 function confirmDialog(title, explanation, callback) {
   state.confirm = callback;
   showDialog(title, `<p class="dialog-intro">${explanation}</p><div class="dialog-actions">${button(t("cancel"), "close-dialog", "", "secondary")}${button(t("save"), "confirm", "check")}</div>`);
+}
+function telegramContact() {
+  return `<a class="telegram-contact" href="https://t.me/tahrirchi_admin" target="_blank" rel="noopener noreferrer">${t("telegramContact")}</a>`;
 }
 function formFooter(label = t("save")) {
   return `<div class="form-error" role="alert"></div><div class="dialog-actions">${button(t("cancel"), "close-dialog", "", "secondary")}<button class="btn primary" type="submit">${icon("check")}${label}</button></div>`;
@@ -124,8 +199,9 @@ function routeInfo() {
   if (raw.startsWith("admin-join=")) return { page: "admin-join", token: raw.slice(11) };
   if (raw.startsWith("join=")) return { page: "join", token: raw.slice(5) };
   if (raw.startsWith("setup=")) return { page: "setup", token: raw.slice(6) };
-  const [page, id, tab] = raw.split("/");
-  return { page: ["overview", "groups", "catalog", "settings", "group"].includes(page) ? page : "overview", id: Number(id), tab: tab || "products" };
+  const [page, id, tab, detailPage] = raw.split("/");
+  return { page: ["overview", "groups", "catalog", "settings", "group"].includes(page) ? page : "overview", id: Number(id), tab: tab || "products",
+    evidencePage: /^\d+$/.test(detailPage || "") ? Number(detailPage) : 1 };
 }
 function shell(content, title) {
   document.documentElement.lang = state.lang;
@@ -142,7 +218,7 @@ function shell(content, title) {
     </div><div class="sidebar-bottom"><a class="nav-item ${route.page === "settings" ? "active" : ""}" href="#settings">${icon("settings")}${t("settings")}</a>
       <div class="profile"><span class="avatar">${e(state.user.name.slice(0, 1).toUpperCase())}</span><div><strong>${e(state.user.name)}</strong><small>${t(admin ? "teacher" : "student")}</small></div><button class="icon-btn" data-action="logout" aria-label="${t("logout")}">${icon("logout")}</button></div></div>
     </aside><div class="workspace"><header class="topbar"><div class="topbar-left"><button class="icon-btn mobile-menu" data-action="menu" aria-label="${t("menu")}">${icon("menu")}</button><span class="breadcrumb">ELASTIC <span>/</span> <strong>${e(title)}</strong></span></div><div class="topbar-right"><span class="today">${icon("clock")}${date(new Date().toISOString())}</span>${themeButton()}${languageSelect()}</div></header>
-    <main id="main" tabindex="-1">${content}</main><footer class="page-footer"><span>ELASTIC <span>·</span> ${t("tagline")}</span><span class="creator-credit">${t("creator")}</span><span>${t("tzValue")}</span></footer></div></div>`;
+    <main id="main" tabindex="-1">${content}</main><footer class="page-footer"><span>ELASTIC <span>·</span> ${t("tagline")}</span><span class="creator-credit">${t("creator")}${telegramContact()}</span><span>${t("tzValue")}</span></footer></div></div>`;
 }
 function groupCard(g, i) {
   return `<a class="group-card" href="#group/${g.id}/products"><div class="row"><div class="group-symbol tone-${i % 4}">${icon("users")}</div>${statusBadge(g)}</div><h3>${e(g.name)}</h3><p class="group-description">${e(g.description || t("groupsHint"))}</p><div class="group-meta"><span>${icon("users")}${g.members} ${t("members").toLowerCase()}</span><span>${icon("box")}${g.products} ${t("products").toLowerCase()}</span></div><div class="group-progress"><div class="row"><span>${t("thisPeriod")}</span><strong>${g.submitted}/${g.members}</strong></div><progress value="${g.submitted}" max="${Math.max(g.members, 1)}" aria-label="${t("groupProgress", { done: g.submitted, total: g.members })}"></progress></div><div class="group-card-footer"><span>${t("availableCount", { count: g.products - g.assigned })}${state.user.role === "admin" && g.pendingRequests ? ` · ${t("requestsTitle")}: ${g.pendingRequests}` : ""}</span>${icon("arrow")}</div></a>`;
@@ -242,11 +318,48 @@ function auditView() {
     return `<div class="audit-item"><span class="audit-icon">${icon(event.action.startsWith("price") ? "chart" : "history")}</span><div><strong>${t(event.action)}</strong><p>${e(event.actor_name)}</p>${event.action === "product_changed" && details.reason ? `<div class="audit-reason">${reasonContent({ end_reason: details.reason, end_note: details.note })}</div>` : ""}</div><time>${date(event.created_at, true)}</time></div>`;
   }).join("") || empty(t("noActivity"), "", "history")}</div></div>`;
 }
+function evidenceView() {
+  const { rows, page, hasNext } = state.evidence;
+  const path = `/api/groups/${state.group.group.id}/evidence`;
+  const pageLink = `#group/${state.group.group.id}/evidence`;
+  const entries = rows.map(row => {
+    const source = `${path}/${row.id}`;
+    const product = e(nameOf(row));
+    const media = row.mime.startsWith("image/")
+      ? `<img src="${source}" alt="${product}" loading="lazy" decoding="async">`
+      : `<video src="${source}#t=0.001" controls playsinline preload="metadata" aria-label="${product}"></video>`;
+    const timestamp = row.requested_at || row.created_at;
+    const clock = new Intl.DateTimeFormat(locale(), {
+      timeZone: "Asia/Tashkent", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+    }).format(new Date(timestamp));
+    return `<article class="evidence-card">
+      <div class="evidence-media">${media}
+        <time class="evidence-timestamp" datetime="${e(timestamp)}">${t(row.requested_at ? "captureRequestedAt" : "evidenceReceivedAt")} · ${date(timestamp)} · ${clock}</time>
+      </div>
+      <div class="evidence-details">
+        <h3>${product}</h3>
+        <p>${e(row.location_name || storeLabel(row.store_key))}</p>
+        <p><strong>${row.price === null ? t("unavailable") : `${money(row.price)} ${t("currency")}`}</strong></p>
+        <p><strong>${e(row.sender_name)}</strong> <span class="muted">@${e(row.username)}</span></p>
+        <p class="muted"><time datetime="${e(row.created_at)}">${date(row.created_at, true)}</time></p>
+        ${row.repeated ? `<p><span class="badge amber">${t("repeatedEvidence")}</span></p>` : ""}
+      </div>
+    </article>`;
+  }).join("");
+  return `<section class="panel"><div class="panel-heading"><h2>${t("evidence")}</h2></div>
+    ${rows.length ? `<div class="evidence-grid">${entries}</div>` : empty(t("evidenceEmpty"), "", "history")}
+    ${page > 1 || hasNext ? `<div class="pagination">
+      ${page > 1 ? `<a class="btn secondary small" href="${pageLink}/${page - 1}">${t("evidencePrevious")}</a>` : ""}
+      <span>${num(page)}</span>
+      ${hasNext ? `<a class="btn secondary small" href="${pageLink}/${page + 1}">${t("evidenceNext")}</a>` : ""}
+    </div>` : ""}
+  </section>`;
+}
 function renderGroup() {
   const { group } = state.group, route = routeInfo();
-  const tabs = group.isAdmin ? [["products", "box"], ["members", "users"], ["history", "history"], ["schedule", "clock"], ["invites", "link"], ["audit", "grid"]] : [["products", "box"], ["history", "history"]];
+  const tabs = group.isAdmin ? [["products", "box"], ["members", "users"], ["history", "history"], ["evidence", "grid"], ["schedule", "clock"], ["invites", "link"], ["audit", "grid"]] : [["products", "box"], ["history", "history"]];
   const tab = tabs.some(([key]) => key === route.tab) ? route.tab : "products";
-  const content = ({ products: groupProducts, members: membersView, history: historyView, schedule: scheduleView, invites: inviteView, audit: auditView })[tab]();
+  const content = ({ products: groupProducts, members: membersView, history: historyView, evidence: evidenceView, schedule: scheduleView, invites: inviteView, audit: auditView })[tab]();
   shell(`<a href="#groups" class="back-link">← ${t("groups")}</a><div class="page-heading group-heading"><div><div class="eyebrow">${t("groups")} / #${group.id}</div><h1>${e(group.name)}</h1><p>${e(group.description || t("groupsHint"))}</p></div>${group.isAdmin ? `<div class="heading-actions">${button(t(group.archived ? "groupRestore" : "groupArchive"), "archive-group", group.archived ? "history" : "lock", "secondary small")}${button(t("deleteGroup"), "delete-group", "trash", "secondary small danger-text")}</div>` : ""}</div>${windowBanner(state.group)}<nav class="group-tabs">${tabs.map(([key, ico]) => `<a href="#group/${group.id}/${key}" class="${tab === key ? "active" : ""}">${icon(ico)}${t(key)}</a>`).join("")}</nav>${content}`, group.name);
 }
 function renderSettings() {
@@ -267,7 +380,7 @@ function renderAdminAuth(route) {
 function authLayout(content) {
   document.documentElement.lang = state.lang;
   document.querySelector(".skip-link").textContent = t("skipContent");
-  app.innerHTML = `<div class="auth-layout"><section class="auth-story"><a href="#overview" class="brand">${logo()}</a><div class="auth-story-body"><div class="hero-kicker"><span></span> ELASTIC CLASSROOM</div><h1>${t("heroTitle").replace("\n", "<br>")}</h1><p>${t("heroText")}</p><div class="auth-visual" aria-hidden="true"><div class="auth-product">🍎</div><div class="auth-product">🥦</div><div class="auth-product">🌾</div><span class="auth-visual-line"></span></div><div class="auth-features">${["privateGroups", "threeStores", "permanentHistory"].map((key, i) => `<span>${icon(["lock", "box", "history"][i])}${t(key)}</span>`).join("")}</div></div><p class="auth-story-footer">ELASTIC · ${t("tagline")}</p></section><div class="auth-main"><div class="auth-top">${themeButton()}${languageSelect()}</div><main id="main" class="auth-form-area">${content}</main><p class="auth-footer">${icon("lock")}${t("setupSecure")}</p><p class="auth-credit">${t("creator")}</p></div></div>`;
+  app.innerHTML = `<div class="auth-layout"><section class="auth-story"><a href="#overview" class="brand">${logo()}</a><div class="auth-story-body"><div class="hero-kicker"><span></span> ELASTIC CLASSROOM</div><h1>${t("heroTitle").replace("\n", "<br>")}</h1><p>${t("heroText")}</p><div class="auth-visual" aria-hidden="true"><div class="auth-product">🍎</div><div class="auth-product">🥦</div><div class="auth-product">🌾</div><span class="auth-visual-line"></span></div><div class="auth-features">${["privateGroups", "threeStores", "permanentHistory"].map((key, i) => `<span>${icon(["lock", "box", "history"][i])}${t(key)}</span>`).join("")}</div></div><p class="auth-story-footer">ELASTIC · ${t("tagline")}</p></section><div class="auth-main"><div class="auth-top">${themeButton()}${languageSelect()}</div><main id="main" class="auth-form-area">${content}</main><p class="auth-footer">${icon("lock")}${t("setupSecure")}</p><p class="auth-credit">${t("creator")}${telegramContact()}</p></div></div>`;
 }
 function renderAuth(route, invite = null, error = "") {
   const setup = state.setupRequired, setupAllowed = setup && route.page === "setup" && route.token;
@@ -315,6 +428,7 @@ async function load() {
       }
       if (route.tab === "invites") next.invites = (await api(`/groups/${route.id}/invites`)).invites;
       if (route.tab === "audit") next.events = (await api(`/groups/${route.id}/audit`)).events;
+      if (route.tab === "evidence" && data.group.isAdmin) next.evidence = await api(`/groups/${route.id}/evidence?page=${route.evidencePage}`);
       if (request !== state.request) return;
       Object.assign(state, next);
       renderGroup(); updateGps();
@@ -348,7 +462,7 @@ function customProductDialog() {
 }
 const approvedPlaces = () => (state.group?.locations || []).filter(p => p.user_id === state.user?.id && p.status === "approved");
 const storeLabel = key => key === "korzinka" ? "Korzinka" : key === "secondary" ? "Havas / Mall" : t("localShop");
-const gps = { watch: null, fix: null, error: "GPS_REQUIRED", inside: new Set(), group: null, enabled: false };
+const gps = { watch: null, fix: null, error: "GPS_REQUIRED", verified: new Set(), timer: null, deadline: 0, group: null, enabled: false };
 const permissionCheck = { fix: null, error: "GPS_REQUIRED", busy: false };
 let activeMap = null, locationRequest = null;
 function updatePermissionCheck() {
@@ -366,15 +480,22 @@ async function checkGpsPermission() {
   finally { if (locationRequest === request) locationRequest = null; permissionCheck.busy = false; updatePermissionCheck(); }
 }
 function stopGps() {
-  gps.watch?.();
-  gps.watch = null; gps.fix = null; gps.inside.clear(); gps.group = null; gps.enabled = false; gps.error = "GPS_REQUIRED";
+  gps.watch?.(); clearTimeout(gps.timer); gps.timer = null;
+  gps.watch = null; gps.fix = null; gps.verified.clear(); gps.group = null; gps.enabled = false; gps.error = "GPS_REQUIRED";
 }
 function updateGps() {
   const time = new Date().toISOString(), places = approvedPlaces();
+  const checking = gps.timer !== null;
+  for (const countdown of document.querySelectorAll("[data-gps-countdown]")) {
+    countdown.hidden = !checking;
+    if (checking) countdown.textContent = t("gpsTimeLeft", {
+      n: Math.max(0, Math.ceil((gps.deadline - Date.now()) / 1000))
+    });
+  }
   for (const el of document.querySelectorAll("[data-gps-store]")) {
     const place = places.find(p => p.store_key === el.dataset.gpsStore);
     const error = !place ? "LOCATION_REQUIRED" : locationError(gps.fix, place, time);
-    const status = error || (!state.group?.assignment ? "selectFirst" : !state.group.window.open || state.group.group.archived ? "WINDOW_CLOSED" : "gpsReady");
+    const status = error || (!state.group?.assignment ? "selectFirst" : !state.group.window.open || state.group.group.archived ? "WINDOW_CLOSED" : gps.verified.has(place.id) ? "gpsReady" : gps.error || "gpsSearching");
     // A kilometre-scale network estimate cannot establish the distance to a 100 m zone.
     el.textContent = !place ? "" : !gps.fix ? t(gps.error) : error === "GPS_INACCURATE" ?
       `${t("gpsAccuracy", { n: num(Math.round(gps.fix.accuracy)) })} · ${t("gpsImproving")}` : error === "GPS_REQUIRED" || error === "GPS_STALE" ? t(error) :
@@ -395,22 +516,58 @@ function updateGps() {
     const place = places.find(p => p.store_key === priceForm.dataset.store);
     const error = !place ? "LOCATION_REQUIRED" : locationError(gps.fix, place, time);
     const submit = priceForm.querySelector('button[type="submit"]');
-    if (submit && !state.busy) submit.disabled = Boolean(error) || !state.group?.assignment || !state.group.window.open || state.group.group.archived;
+    if (submit && !state.busy) submit.disabled = Boolean(error) || !gps.verified.has(place?.id) || !state.group?.assignment || !state.group.window.open || state.group.group.archived;
   }
 }
-function startGps() {
+function startGps(storeKey) {
   if (!state.user || !state.group || state.group.group.isAdmin || state.group.group.archived || routeInfo().page !== "group" || routeInfo().id !== state.group.group.id || routeInfo().tab !== "products" || document.hidden) return;
   if (!window.isSecureContext) { gps.error = "GPS_HTTPS"; updateGps(); return toast(t(gps.error), true); }
   if (!navigator.geolocation) { gps.error = "GPS_REQUIRED"; updateGps(); return toast(t(gps.error), true); }
+  if (!state.group.assignment || !state.group.window.open) {
+    gps.error = state.group.assignment ? "WINDOW_CLOSED" : "selectFirst";
+    return updateGps();
+  }
+  if (!approvedPlaces().some(place => !storeKey || place.store_key === storeKey)) {
+    gps.error = "LOCATION_REQUIRED";
+    return updateGps();
+  }
   if (gps.watch !== null) return updateGps();
   gps.enabled = true; gps.group = state.group.group.id; gps.error = "gpsSearching";
+  const startedAt = Date.now(), deadline = gps.deadline = startedAt + 30000;
+  const first = new Map(), moved = new Set();
+  gps.timer = setTimeout(() => {
+    gps.timer = null;
+    const place = approvedPlaces().find(place => moved.has(place.id) &&
+      !locationError(gps.fix, place, new Date().toISOString()));
+    if (place) {
+      gps.error = "";
+      gps.verified.add(place.id);
+      if (!state.busy) priceDialog(place.store_key);
+    } else {
+      stopGps();
+      gps.error = "gpsThirtyFailed";
+      toast(t(gps.error), true);
+    }
+    updateGps();
+  }, 30000);
   const stop = watchFix(fix => {
     if (document.hidden || routeInfo().id !== gps.group || !state.user) return stopGps();
-    gps.fix = fix; gps.error = ""; updateGps();
-    const inside = approvedPlaces().filter(p => !locationError(gps.fix, p, new Date().toISOString()));
-    const entered = inside.find(p => !gps.inside.has(p.id));
-    gps.inside = new Set(inside.map(p => p.id));
-    if (entered && !dialog.open && !state.busy && state.group.window.open && !state.group.group.archived && routeInfo().tab === "products" && state.group.assignment) priceDialog(entered.store_key);
+    gps.fix = fix;
+    if (gps.timer !== null && Date.now() < deadline && fix.timestamp >= startedAt) {
+      for (const place of approvedPlaces()) {
+        if (storeKey && place.store_key !== storeKey) continue;
+        if (locationError(fix, place, new Date().toISOString())) {
+          first.delete(place.id);
+          moved.delete(place.id);
+          continue;
+        }
+        const baseline = first.get(place.id);
+        if (!baseline) first.set(place.id, fix);
+        else if (fix.timestamp > baseline.timestamp &&
+          (fix.latitude !== baseline.latitude || fix.longitude !== baseline.longitude)) moved.add(place.id);
+      }
+    }
+    updateGps();
   }, (code, terminal) => {
     if (terminal || code === "GPS_DENIED") stopGps();
     gps.error = code; updateGps();
@@ -436,10 +593,10 @@ function requestsPanel() {
 function storesPanel() {
   if (state.group.group.isAdmin) return "";
   const locations = state.group.locations || [], approved = approvedPlaces();
-  return `<section class="panel location-panel"><div class="panel-heading"><h2>${t("storeLocations")}</h2>${button(t("checkGps"), "gps-start", "", "secondary small", state.group.group.archived ? "disabled" : "")}</div><p class="gps-help">${t("gpsHint")}</p>${gpsPermissionHelp()}<div class="store-location-grid">${storeKeys.map(key => {
+  return `<section class="panel location-panel"><div class="panel-heading"><h2>${t("storeLocations")}</h2>${button(t("checkGpsThirty"), "gps-start", "", "secondary small", state.group.group.archived ? "disabled" : "")}</div><p class="gps-countdown" data-gps-countdown role="timer" hidden></p><p class="gps-help">${t("gpsHint")}</p>${gpsPermissionHelp()}<div class="store-location-grid">${storeKeys.map(key => {
     const place = approved.find(p => p.store_key === key), latest = locations.find(p => p.store_key === key);
     const collected = state.group.collectedStores?.includes(key);
-    return `<article class="store-location"><strong>${storeLabel(key)} ${collected ? "✓" : ""}</strong><p>${e(place?.name || t("LOCATION_REQUIRED"))}</p>${latest && latest.id !== place?.id ? `<small>${t(`request_${latest.status}`)} · ${e(latest.name)}</small>` : ""}<p class="gps-status" data-gps-store="${key}">${t("GPS_REQUIRED")}</p><div class="request-actions">${button(t("chooseLocation"), "store-location", "", "secondary small", `data-store="${key}" ${state.group.group.archived ? "disabled" : ""}`)}${place ? button(t("enterPrices"), "store-prices", "", "primary small", `data-store="${key}" ${!state.group.window.open || state.group.group.archived ? "disabled" : ""}`) : ""}</div></article>`;
+    return `<article class="store-location"><strong>${storeLabel(key)} ${collected ? "✓" : ""}</strong><p>${e(place?.name || t("LOCATION_REQUIRED"))}</p>${latest && latest.id !== place?.id ? `<small>${t(`request_${latest.status}`)} · ${e(latest.name)}</small>` : ""}<p class="gps-status" data-gps-store="${key}">${t("GPS_REQUIRED")}</p><div class="request-actions">${button(t("chooseLocation"), "store-location", "", "secondary small", `data-store="${key}" ${state.group.group.archived ? "disabled" : ""}`)}${place ? button(t("checkGpsThirty"), "store-prices", "", "primary small", `data-store="${key}" ${!state.group.window.open || state.group.group.archived ? "disabled" : ""}`) : ""}</div></article>`;
   }).join("")}</div></section>`;
 }
 function locationDialog(key) {
@@ -466,15 +623,18 @@ function priceDialog(key) {
   if (!state.group.window.open || state.group.group.archived) return toast(t("WINDOW_CLOSED"), true);
   const places = approvedPlaces(), place = places.find(p => p.store_key === key);
   if (!place) {
-    showDialog(t("enterPrices"), `<p class="form-intro">${t("gpsHint")}</p>${storeKeys.map(k => `<div class="request-row"><strong>${storeLabel(k)}</strong>${button(t("enterPrices"), "store-prices", "", "primary small", `data-store="${k}" ${places.some(p => p.store_key === k) ? "" : "disabled"}`)}</div>`).join("")}<p class="inline-note">${t("LOCATION_REQUIRED")}</p>${button(t("checkGps"), "gps-start", "", "secondary")}${gpsPermissionHelp()}`);
-    startGps(); return;
+    showDialog(t("enterPrices"), `<p class="form-intro">${t("gpsHint")}</p>${storeKeys.map(k => `<div class="request-row"><strong>${storeLabel(k)}</strong>${button(t("enterPrices"), "store-prices", "", "primary small", `data-store="${k}" ${places.some(p => p.store_key === k) ? "" : "disabled"}`)}</div>`).join("")}<p class="inline-note">${t("LOCATION_REQUIRED")}</p><p class="gps-countdown" data-gps-countdown role="timer" hidden></p>${button(t("checkGpsThirty"), "gps-start", "", "secondary")}${gpsPermissionHelp()}`);
+    return;
+  }
+  if (!gps.verified.has(place.id) || locationError(gps.fix, place, new Date().toISOString())) {
+    stopGps(); startGps(key); return;
   }
   const { assignment: product, latest, today } = state.group;
   const recorded = state.group.collectedStores?.includes(key), value = latest?.[key], unavailable = recorded && value === null;
   showDialog(`${e(place.name)} · ${e(nameOf(product))}`, `<form data-form="prices" data-store="${key}"><p class="form-intro">${t("priceFormHint", { unit: t(product.unit) })}</p><p class="gps-status" data-gps-store="${key}">${t("gpsSearching")}</p>${gpsPermissionHelp()}${field(t("observedDate"), `<input type="date" name="observedOn" value="${today}" max="${today}" min="${localInput(product.started_at).slice(0,10)}" required>`)}${field(`${t("price")} · ${t("currency")}`, `<input name="price" type="number" inputmode="decimal" min="0.01" max="100000000" step="0.01" ${unavailable ? "disabled" : "required"} value="${value == null ? "" : value / 100}">`)}<label class="checkbox"><input type="checkbox" name="unavailable" ${unavailable ? "checked" : ""}>${t("unavailable")}</label><p class="inline-note">${t("revisionHint")}</p>${formFooter()}</form>`);
   const check = dialog.querySelector('[name="unavailable"]'), input = dialog.querySelector('[name="price"]');
   check.onchange = () => { input.disabled = check.checked; input.required = !check.checked; };
-  startGps(); updateGps();
+  updateGps();
 }
 
 function changeProductDialog(product) {
@@ -488,7 +648,7 @@ function changeProductDialog(product) {
 function recordDialog(id) {
   const r = state.history.records.find(row => row.id === id);
   if (!r) return;
-  showDialog(`${e(nameOf(r))} · ${e(r.member_name)}`, `<p class="form-intro">${t("assignmentPeriod")}: ${date(r.started_at, true)} → ${r.ended_at ? date(r.ended_at, true) : t("ongoing")}</p>${r.ended_at ? `<div class="reason-box"><strong>${t("changeReason")}</strong><div>${reasonContent(r)}</div></div>` : ""}<div class="revision-list">${r.revisions.map(v => `<article class="revision-card"><div class="row"><span class="badge green">${t("revision", { count: v.version })}</span><span class="muted">${date(v.created_at, true)}</span></div><p>${t("observedDate")}: ${date(v.observed_on)}</p><div class="revision-prices"><div><span>Korzinka</span><strong>${v.collectedStores?.includes("korzinka") ? money(v.korzinka) : t("notCollected")}</strong></div><div><span>${e(v.secondary_store)}</span><strong>${v.collectedStores?.includes("secondary") ? money(v.secondary) : t("notCollected")}</strong></div><div><span>${e(v.local_store)}</span><strong>${v.collectedStores?.includes("local") ? money(v.local) : t("notCollected")}</strong></div></div><small class="muted">${t("currency")} / 1 ${t(r.unit)}</small>${v.observations?.map(o => `<p class="gps-status">${e(o.location_name)} · ${Math.round(o.distance)} m · ±${Math.round(o.accuracy)} m · ${date(o.measured_at, true)}</p>`).join("") || ""}</article>`).join("")}</div>`, true);
+  showDialog(`${e(nameOf(r))} · ${e(r.member_name)}`, `<p class="form-intro">${t("assignmentPeriod")}: ${date(r.started_at, true)} → ${r.ended_at ? date(r.ended_at, true) : t("ongoing")}</p>${r.ended_at ? `<div class="reason-box"><strong>${t("changeReason")}</strong><div>${reasonContent(r)}</div></div>` : ""}<div class="revision-list">${r.revisions.map(v => `<article class="revision-card"><div class="row"><span class="badge green">${t("revision", { count: v.version })}</span><span class="muted">${date(v.created_at, true)}</span></div><p>${t("observedDate")}: ${date(v.observed_on)}</p><div class="revision-prices"><div><span>Korzinka</span><strong>${v.collectedStores?.includes("korzinka") ? money(v.korzinka) : t("notCollected")}</strong></div><div><span>${e(v.secondary_store)}</span><strong>${v.collectedStores?.includes("secondary") ? money(v.secondary) : t("notCollected")}</strong></div><div><span>${e(v.local_store)}</span><strong>${v.collectedStores?.includes("local") ? money(v.local) : t("notCollected")}</strong></div></div><small class="muted">${t("currency")} / 1 ${t(r.unit)}</small>${v.observations?.map(o => `<p class="gps-status">${e(o.location_name)} · ${Math.round(o.distance)} m · ±${Math.round(o.accuracy)} m · ${date(o.measured_at, true)}</p>`).join("") || ""}${v.evidenceType ? `<p><a href="/api/groups/${state.group.group.id}/evidence/${v.id}" target="_blank" rel="noopener">${t("cameraView")}</a></p>` : ""}</article>`).join("")}</div>`, true);
 }
 function newInviteDialog() {
   showDialog(t("newInvite"), `<form data-form="new-invite"><p class="form-intro">${t("invitePrivacy")}</p>${field(`${t("expiresAt")} · ${t("optional")}`, `<input type="datetime-local" name="expiresAt">`)}<p class="inline-note">${t("inviteReusable")}</p>${formFooter(t("create"))}</form>`);
@@ -500,14 +660,14 @@ function updateProductList() {
 
 document.addEventListener("click", async event => {
   const el = event.target.closest("[data-action]");
-  if (!el || el.disabled || state.busy) return;
+  if (!el || el.disabled || (state.busy && el.dataset.action !== "close-dialog")) return;
   const action = el.dataset.action, id = Number(el.dataset.id), groupId = state.group?.group.id;
   try {
     switch (action) {
       case "gps-permission": await checkGpsPermission(); break;
-      case "gps-start": stopGps(); startGps(); break;
+      case "gps-start": if (gps.timer === null) { stopGps(); startGps(); } break;
       case "store-location": locationDialog(el.dataset.store); break;
-      case "store-prices": priceDialog(el.dataset.store); break;
+      case "store-prices": if (gps.timer === null) { stopGps(); startGps(el.dataset.store); } break;
       case "review-location": reviewLocationDialog(id); break;
       case "map-current": {
         const originalLabel = el.textContent, mapAtStart = activeMap;
@@ -673,6 +833,8 @@ document.addEventListener("submit", async event => {
       closeDialog(); toast(t("requestSent")); await load();
     } else if (kind === "prices") {
       const key = form.dataset.store;
+      const place = approvedPlaces().find(p => p.store_key === key);
+      if (!place || !gps.verified.has(place.id)) throw new Error(t("gpsSearching"));
       const assignmentId = state.group.assignment.id;
       locationRequest?.abort(); const request = locationRequest = new AbortController();
       let fix; try { fix = await currentFix({ signal:request.signal }); } catch (error) {
@@ -681,10 +843,35 @@ document.addEventListener("submit", async event => {
       } finally { if (locationRequest === request) locationRequest = null; }
       if (!form.isConnected || !dialog.open || state.group?.group.id !== groupId || state.group?.assignment?.id !== assignmentId) return;
       gps.fix = fix;
-      await api(`/groups/${groupId}/submissions`, "POST", {
+      const payload = {
         assignmentId, observedOn: values.observedOn,
         storeKey: key, [key]: values.unavailable ? null : Number(values.price), location: fix
-      });
+      };
+      const capture = await api(`/groups/${groupId}/capture`, "POST", payload);
+      if (!form.isConnected || !dialog.open) return;
+      showDialog(t("cameraEvidence"), `<p class="form-intro">${t("cameraEvidenceHint")}</p>
+        <video class="capture-preview" data-camera-preview autoplay muted playsinline></video>
+        <p data-camera-status role="status">${t("cameraLoading")}</p>
+        <div class="dialog-actions">${button(t("cancel"), "close-dialog", "", "secondary")}
+          <button type="button" class="btn secondary" data-camera-photo disabled>${t("cameraPhoto")}</button>
+          <button type="button" class="btn primary" data-camera-video disabled>${t("cameraVideo")}</button></div>`);
+      const camera = cameraRequest = new AbortController();
+      try {
+        const blob = await capturePriceEvidence(camera.signal);
+        const data = await evidenceData(blob);
+        payload.location = await currentFix({ signal: camera.signal });
+        if (camera.signal.aborted) return;
+        await api(`/groups/${groupId}/submissions`, "POST", {
+          ...payload, captureToken: capture.token, evidence: { mime: blob.type, data }
+        });
+        if (camera.signal.aborted) return;
+      } catch (error) {
+        if (camera.signal.aborted) return;
+        closeDialog();
+        throw new Error(t(error.message));
+      } finally {
+        if (cameraRequest === camera) cameraRequest = null;
+      }
       closeDialog(); toast(t("priceSaved")); await load();
     } else if (kind === "change-product") {
       await api(`/groups/${groupId}/assign`, "POST", {
@@ -729,8 +916,8 @@ window.addEventListener("hashchange", () => {
 dialog.addEventListener("cancel", () => closeDialog());
 bindGpsLifecycle({ active: () => gps.enabled ? gps.group : null,
   suspend: () => { stopGps(); locationRequest?.abort(); updateGps(); },
-  resume: groupId => { if (state.group?.group.id === groupId && routeInfo().id === groupId) startGps(); } });
-setInterval(updateGps, 3000);
+  resume: () => updateGps() });
+setInterval(updateGps, 1000);
 // Refresh server-controlled windows without interrupting forms or typed filters.
 setInterval(async () => {
   if (!state.user || document.hidden || dialog.open || state.busy || routeInfo().page !== "group") return;

@@ -9,7 +9,7 @@ import { catalog } from "../lib/catalog.mjs";
 const PASSWORD = "OnlyForAutomatedTests!27";
 async function fixture(t, { locations = true } = {}) {
   let clock = "2026-10-20T07:00:00.000Z";
-  const app = createApp({ now: () => clock, setupToken: "automated-test-setup-token", mapApiKey:"test-map-key-not-a-real-secret" });
+  const app = createApp({ now: () => clock, setupToken: "automated-test-setup-token", mapApiKey:"test-map-key-not-a-real-secret", requirePriceEvidence: false });
   app.server.listen(0, "127.0.0.1"); await once(app.server, "listening");
   const origin = `http://127.0.0.1:${app.server.address().port}`;
   t.after(async () => { app.server.closeAllConnections(); await new Promise(resolve => app.server.close(resolve)); app.db.close(); });
