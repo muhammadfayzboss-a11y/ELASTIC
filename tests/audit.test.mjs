@@ -14,6 +14,16 @@ async function ready(t, options) {
   return {...f,id,alice,assignment,products:detail.products, payload:f.price(assignment.id)};
 }
 
+test("only the third store accepts a price without camera evidence", async t => {
+  const f = await ready(t, { evidence: true });
+  const submit = storeKey => f.alice.request(`/groups/${f.id}/submissions`, "POST", { ...f.payload, storeKey });
+  for (const key of ["korzinka", "secondary"]) {
+    assert.equal((await submit(key)).error, "CAPTURE_REQUIRED");
+  }
+  assert.equal((await submit("local")).status, 201);
+  assert.equal(f.app.db.prepare("SELECT COUNT(*) AS n FROM price_evidence").get().n, 0);
+});
+
 test("price evidence is required, bound to the submission, consumed once and private", async t => {
   const f = await ready(t, { evidence: true });
   const base = `/groups/${f.id}`;

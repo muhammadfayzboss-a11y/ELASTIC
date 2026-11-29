@@ -847,6 +847,11 @@ document.addEventListener("submit", async event => {
         assignmentId, observedOn: values.observedOn,
         storeKey: key, [key]: values.unavailable ? null : Number(values.price), location: fix
       };
+      if (key === "local") {
+        await api(`/groups/${groupId}/submissions`, "POST", payload);
+        closeDialog(); toast(t("priceSaved")); await load();
+        return;
+      }
       const capture = await api(`/groups/${groupId}/capture`, "POST", payload);
       if (!form.isConnected || !dialog.open) return;
       showDialog(t("cameraEvidence"), `<p class="form-intro">${t("cameraEvidenceHint")}</p>
