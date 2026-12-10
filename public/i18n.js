@@ -396,7 +396,4 @@ d("evidencePrevious", "Oldingi sahifa", "Previous page", "Предыдущая �
 d("evidenceNext", "Keyingi sahifa", "Next page", "Следующая страница");
 d("REQUEST_TOO_LARGE", "Fayl hajmi chegaradan oshdi. Qayta urinib ko‘ring.", "The file is too large. Try again.", "Файл слишком большой. Повторите попытку.");
 
-d("checkGpsThirty", "GPSni tekshirish (30 soniya)", "Check GPS (30 seconds)", "Проверить GPS (30 секунд)");
-d("gpsThirtyFailed", "30 soniyada radius ichida yaroqli koordinata siljishi tasdiqlanmadi.", "No valid movement inside the radius was confirmed in 30 seconds.", "За 30 секунд изменение координат в радиусе не подтверждено.");
 d("telegramContact", "Telegram orqali bog‘lanish", "Contact on Telegram", "Связаться в Telegram");
-d("gpsTimeLeft", "GPS tekshiruvi: {n} soniya qoldi", "GPS check: {n} seconds left", "Проверка GPS: осталось {n} с");

@@ -462,7 +462,7 @@ function customProductDialog() {
 }
 const approvedPlaces = () => (state.group?.locations || []).filter(p => p.user_id === state.user?.id && p.status === "approved");
 const storeLabel = key => key === "korzinka" ? "Korzinka" : key === "secondary" ? "Havas / Mall" : t("localShop");
-const gps = { watch: null, fix: null, error: "GPS_REQUIRED", verified: new Set(), timer: null, deadline: 0, group: null, enabled: false };
+const gps = { watch: null, fix: null, error: "GPS_REQUIRED", verified: new Set(), group: null, enabled: false };
 const permissionCheck = { fix: null, error: "GPS_REQUIRED", busy: false };
 let activeMap = null, locationRequest = null;
 function updatePermissionCheck() {
@@ -480,18 +480,11 @@ async function checkGpsPermission() {
   finally { if (locationRequest === request) locationRequest = null; permissionCheck.busy = false; updatePermissionCheck(); }
 }
 function stopGps() {
-  gps.watch?.(); clearTimeout(gps.timer); gps.timer = null;
+  gps.watch?.();
   gps.watch = null; gps.fix = null; gps.verified.clear(); gps.group = null; gps.enabled = false; gps.error = "GPS_REQUIRED";
 }
 function updateGps() {
   const time = new Date().toISOString(), places = approvedPlaces();
-  const checking = gps.timer !== null;
-  for (const countdown of document.querySelectorAll("[data-gps-countdown]")) {
-    countdown.hidden = !checking;
-    if (checking) countdown.textContent = t("gpsTimeLeft", {
-      n: Math.max(0, Math.ceil((gps.deadline - Date.now()) / 1000))
-    });
-  }
   for (const el of document.querySelectorAll("[data-gps-store]")) {
     const place = places.find(p => p.store_key === el.dataset.gpsStore);
     const error = !place ? "LOCATION_REQUIRED" : locationError(gps.fix, place, time);
@@ -533,39 +526,15 @@ function startGps(storeKey) {
   }
   if (gps.watch !== null) return updateGps();
   gps.enabled = true; gps.group = state.group.group.id; gps.error = "gpsSearching";
-  const startedAt = Date.now(), deadline = gps.deadline = startedAt + 30000;
-  const first = new Map(), moved = new Set();
-  gps.timer = setTimeout(() => {
-    gps.timer = null;
-    const place = approvedPlaces().find(place => moved.has(place.id) &&
-      !locationError(gps.fix, place, new Date().toISOString()));
-    if (place) {
-      gps.error = "";
-      gps.verified.add(place.id);
-      if (!state.busy) priceDialog(place.store_key);
-    } else {
-      stopGps();
-      gps.error = "gpsThirtyFailed";
-      toast(t(gps.error), true);
-    }
-    updateGps();
-  }, 30000);
   const stop = watchFix(fix => {
     if (document.hidden || routeInfo().id !== gps.group || !state.user) return stopGps();
     gps.fix = fix;
-    if (gps.timer !== null && Date.now() < deadline && fix.timestamp >= startedAt) {
-      for (const place of approvedPlaces()) {
-        if (storeKey && place.store_key !== storeKey) continue;
-        if (locationError(fix, place, new Date().toISOString())) {
-          first.delete(place.id);
-          moved.delete(place.id);
-          continue;
-        }
-        const baseline = first.get(place.id);
-        if (!baseline) first.set(place.id, fix);
-        else if (fix.timestamp > baseline.timestamp &&
-          (fix.latitude !== baseline.latitude || fix.longitude !== baseline.longitude)) moved.add(place.id);
-      }
+    const place = approvedPlaces().find(place => (!storeKey || place.store_key === storeKey) &&
+      !gps.verified.has(place.id) && !locationError(fix, place, new Date().toISOString()));
+    if (place && !state.busy && (!dialog.open || !dialog.querySelector('form[data-form="prices"]'))) {
+      gps.error = "";
+      gps.verified.add(place.id);
+      priceDialog(place.store_key);
     }
     updateGps();
   }, (code, terminal) => {
@@ -593,10 +562,10 @@ function requestsPanel() {
 function storesPanel() {
   if (state.group.group.isAdmin) return "";
   const locations = state.group.locations || [], approved = approvedPlaces();
-  return `<section class="panel location-panel"><div class="panel-heading"><h2>${t("storeLocations")}</h2>${button(t("checkGpsThirty"), "gps-start", "", "secondary small", state.group.group.archived ? "disabled" : "")}</div><p class="gps-countdown" data-gps-countdown role="timer" hidden></p><p class="gps-help">${t("gpsHint")}</p>${gpsPermissionHelp()}<div class="store-location-grid">${storeKeys.map(key => {
+  return `<section class="panel location-panel"><div class="panel-heading"><h2>${t("storeLocations")}</h2>${button(t("checkGps"), "gps-start", "", "secondary small", state.group.group.archived ? "disabled" : "")}</div><p class="gps-help">${t("gpsHint")}</p>${gpsPermissionHelp()}<div class="store-location-grid">${storeKeys.map(key => {
     const place = approved.find(p => p.store_key === key), latest = locations.find(p => p.store_key === key);
     const collected = state.group.collectedStores?.includes(key);
-    return `<article class="store-location"><strong>${storeLabel(key)} ${collected ? "✓" : ""}</strong><p>${e(place?.name || t("LOCATION_REQUIRED"))}</p>${latest && latest.id !== place?.id ? `<small>${t(`request_${latest.status}`)} · ${e(latest.name)}</small>` : ""}<p class="gps-status" data-gps-store="${key}">${t("GPS_REQUIRED")}</p><div class="request-actions">${button(t("chooseLocation"), "store-location", "", "secondary small", `data-store="${key}" ${state.group.group.archived ? "disabled" : ""}`)}${place ? button(t("checkGpsThirty"), "store-prices", "", "primary small", `data-store="${key}" ${!state.group.window.open || state.group.group.archived ? "disabled" : ""}`) : ""}</div></article>`;
+    return `<article class="store-location"><strong>${storeLabel(key)} ${collected ? "✓" : ""}</strong><p>${e(place?.name || t("LOCATION_REQUIRED"))}</p>${latest && latest.id !== place?.id ? `<small>${t(`request_${latest.status}`)} · ${e(latest.name)}</small>` : ""}<p class="gps-status" data-gps-store="${key}">${t("GPS_REQUIRED")}</p><div class="request-actions">${button(t("chooseLocation"), "store-location", "", "secondary small", `data-store="${key}" ${state.group.group.archived ? "disabled" : ""}`)}${place ? button(t("checkGps"), "store-prices", "", "primary small", `data-store="${key}" ${!state.group.window.open || state.group.group.archived ? "disabled" : ""}`) : ""}</div></article>`;
   }).join("")}</div></section>`;
 }
 function locationDialog(key) {
@@ -623,7 +592,7 @@ function priceDialog(key) {
   if (!state.group.window.open || state.group.group.archived) return toast(t("WINDOW_CLOSED"), true);
   const places = approvedPlaces(), place = places.find(p => p.store_key === key);
   if (!place) {
-    showDialog(t("enterPrices"), `<p class="form-intro">${t("gpsHint")}</p>${storeKeys.map(k => `<div class="request-row"><strong>${storeLabel(k)}</strong>${button(t("enterPrices"), "store-prices", "", "primary small", `data-store="${k}" ${places.some(p => p.store_key === k) ? "" : "disabled"}`)}</div>`).join("")}<p class="inline-note">${t("LOCATION_REQUIRED")}</p><p class="gps-countdown" data-gps-countdown role="timer" hidden></p>${button(t("checkGpsThirty"), "gps-start", "", "secondary")}${gpsPermissionHelp()}`);
+    showDialog(t("enterPrices"), `<p class="form-intro">${t("gpsHint")}</p>${storeKeys.map(k => `<div class="request-row"><strong>${storeLabel(k)}</strong>${button(t("enterPrices"), "store-prices", "", "primary small", `data-store="${k}" ${places.some(p => p.store_key === k) ? "" : "disabled"}`)}</div>`).join("")}<p class="inline-note">${t("LOCATION_REQUIRED")}</p>${button(t("checkGps"), "gps-start", "", "secondary")}${gpsPermissionHelp()}`);
     return;
   }
   if (!gps.verified.has(place.id) || locationError(gps.fix, place, new Date().toISOString())) {
@@ -665,9 +634,9 @@ document.addEventListener("click", async event => {
   try {
     switch (action) {
       case "gps-permission": await checkGpsPermission(); break;
-      case "gps-start": if (gps.timer === null) { stopGps(); startGps(); } break;
+      case "gps-start": stopGps(); startGps(); break;
       case "store-location": locationDialog(el.dataset.store); break;
-      case "store-prices": if (gps.timer === null) { stopGps(); startGps(el.dataset.store); } break;
+      case "store-prices": stopGps(); startGps(el.dataset.store); break;
       case "review-location": reviewLocationDialog(id); break;
       case "map-current": {
         const originalLabel = el.textContent, mapAtStart = activeMap;
